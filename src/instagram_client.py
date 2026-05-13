@@ -17,8 +17,11 @@ from .config import get_settings
 from .models.instagram_models import (
     AccountInsight,
     FacebookPage,
+    HashtagMedia,
+    HashtagSearchResult,
     InsightMetric,
     InsightPeriod,
+    InstagramComment,
     InstagramConversation,
     InstagramMedia,
     InstagramMessage,
@@ -250,6 +253,8 @@ class InstagramClient:
                         response = await self.client.post(url, params=params, json=data)
                     else:
                         response = await self.client.post(url, params=params)
+                elif method.upper() == "DELETE":
+                    response = await self.client.delete(url, params=params)
                 else:
                     raise ValueError(f"Unsupported HTTP method: {method}")
 
@@ -669,6 +674,205 @@ class InstagramClient:
         except Exception as e:
             logger.error("Failed to send DM", error=str(e), recipient=request.recipient_id)
             raise InstagramAPIError(f"Failed to send DM: {str(e)}")
+
+    async def delete_media(self, media_id: str) -> bool:
+        """Delete an Instagram media post, story, or reel."""
+        try:
+            data = await self._make_request("DELETE", media_id, use_cache=False)
+            return data.get("success", False)
+        except Exception as e:
+            logger.error("Failed to delete media", error=str(e), media_id=media_id)
+            raise InstagramAPIError(f"Failed to delete media: {str(e)}")
+
+    async def get_comments(
+        self, media_id: str, limit: int = 50
+    ) -> List[InstagramComment]:
+        """Get comments on a media post."""
+        fields = ["id", "text", "timestamp", "username", "like_count", "hidden", "replies"]
+        params = {
+            "fields": ",".join(fields),
+            "limit": min(limit, 50),
+        }
+        try:
+            data = await self._make_request("GET", f"{media_id}/comments", params=params)
+            return [InstagramComment(**item) for item in data.get("data", [])]
+        except Exception as e:
+            logger.error("Failed to get comments", error=str(e), media_id=media_id)
+            raise InstagramAPIError(f"Failed to get comments: {str(e)}")
+
+    async def reply_to_comment(self, comment_id: str, message: str) -> Dict[str, Any]:
+        """Reply to an existing comment."""
+        params = {"message": message}
+        try:
+            return await self._make_request(
+                "POST", f"{comment_id}/replies", params=params, use_cache=False
+            )
+        except Exception as e:
+            logger.error("Failed to reply to comment", error=str(e), comment_id=comment_id)
+            raise InstagramAPIError(f"Failed to reply to comment: {str(e)}")
+
+    async def delete_comment(self, comment_id: str) -> bool:
+        """Delete a comment."""
+        try:
+            data = await self._make_request("DELETE", comment_id, use_cache=False)
+            return data.get("success", False)
+        except Exception as e:
+            logger.error("Failed to delete comment", error=str(e), comment_id=comment_id)
+            raise InstagramAPIError(f"Failed to delete comment: {str(e)}")
+
+    async def hide_comment(self, comment_id: str, hide: bool) -> bool:
+        """Hide or unhide a comment."""
+        params = {"hide": "true" if hide else "false"}
+        try:
+            data = await self._make_request(
+                "POST", comment_id, params=params, use_cache=False
+            )
+            return data.get("success", False)
+        except Exception as e:
+            logger.error("Failed to hide comment", error=str(e), comment_id=comment_id)
+            raise InstagramAPIError(f"Failed to hide comment: {str(e)}")
+
+    async def get_mentions(
+        self, account_id: Optional[str] = None
+    ) -> List[InstagramMedia]:
+        """Get media posts where this account has been @mentioned in captions."""
+        if not account_id:
+            account_id = self.settings.instagram_business_account_id
+        if not account_id:
+            raise InstagramAPIError("Instagram business account ID not configured")
+
+        fields = "id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count"
+        params = {"fields": f"mentioned_media.fields({fields})"}
+
+        try:
+            data = await self._make_request("GET", account_id, params=params)
+            mentions = []
+            for item in data.get("mentioned_media", {}).get("data", []):
+                if "timestamp" in item:
+                    item["timestamp"] = datetime.fromisoformat(
+                        item["timestamp"].replace("Z", "+00:00")
+                    )
+                mentions.append(InstagramMedia(**item))
+            return mentions
+        except Exception as e:
+            logger.error("Failed to get mentions", error=str(e))
+            raise InstagramAPIError(f"Failed to get mentions: {str(e)}")
+
+    async def get_stories(
+        self, account_id: Optional[str] = None
+    ) -> List[InstagramMedia]:
+        """Get active stories for the account (available for 24 hours only)."""
+        if not account_id:
+            account_id = self.settings.instagram_business_account_id
+        if not account_id:
+            raise InstagramAPIError("Instagram business account ID not configured")
+
+        fields = ["id", "media_type", "media_url", "permalink", "thumbnail_url", "caption", "timestamp"]
+        params = {"fields": ",".join(fields)}
+
+        try:
+            data = await self._make_request(
+                "GET", f"{account_id}/stories", params=params, use_cache=False
+            )
+            stories = []
+            for item in data.get("data", []):
+                if "timestamp" in item:
+                    item["timestamp"] = datetime.fromisoformat(
+                        item["timestamp"].replace("Z", "+00:00")
+                    )
+                stories.append(InstagramMedia(**item))
+            return stories
+        except Exception as e:
+            logger.error("Failed to get stories", error=str(e))
+            raise InstagramAPIError(f"Failed to get stories: {str(e)}")
+
+    async def get_story_insights(
+        self, story_id: str, metrics: Optional[List[InsightMetric]] = None
+    ) -> List[MediaInsight]:
+        """Get insights for a story (only available while the story is live, up to 24h)."""
+        if not metrics:
+            metrics = [
+                InsightMetric.REACH,
+                InsightMetric.IMPRESSIONS,
+                InsightMetric.REPLIES,
+                InsightMetric.NAVIGATION,
+            ]
+
+        params = {"metric": ",".join([m.value for m in metrics])}
+
+        try:
+            data = await self._make_request(
+                "GET", f"{story_id}/insights", params=params, use_cache=False
+            )
+            return [MediaInsight(**item) for item in data.get("data", [])]
+        except Exception as e:
+            logger.error("Failed to get story insights", error=str(e), story_id=story_id)
+            raise InstagramAPIError(f"Failed to get story insights: {str(e)}")
+
+    async def search_hashtag(
+        self, hashtag: str, user_id: Optional[str] = None
+    ) -> HashtagSearchResult:
+        """Search for a hashtag and return its ID (required for get_hashtag_media).
+
+        Note: limited to 30 unique hashtags per 7 days.
+        """
+        if not user_id:
+            user_id = self.settings.instagram_business_account_id
+        if not user_id:
+            raise InstagramAPIError("Instagram business account ID not configured")
+
+        params = {"user_id": user_id, "q": hashtag.lstrip("#")}
+
+        try:
+            data = await self._make_request(
+                "GET", "ig_hashtag_search", params=params, use_cache=False
+            )
+            results = data.get("data", [])
+            if not results:
+                raise InstagramAPIError(f"Hashtag #{hashtag.lstrip('#')} not found")
+            return HashtagSearchResult(id=results[0]["id"], name=hashtag.lstrip("#"))
+        except Exception as e:
+            logger.error("Failed to search hashtag", error=str(e), hashtag=hashtag)
+            raise InstagramAPIError(f"Failed to search hashtag: {str(e)}")
+
+    async def get_hashtag_media(
+        self,
+        hashtag_id: str,
+        user_id: Optional[str] = None,
+        media_type: str = "top",
+    ) -> List[HashtagMedia]:
+        """Get top or recent media for a hashtag ID (from search_hashtag).
+
+        Args:
+            media_type: "top" for top posts, "recent" for most recent posts.
+        """
+        if not user_id:
+            user_id = self.settings.instagram_business_account_id
+        if not user_id:
+            raise InstagramAPIError("Instagram business account ID not configured")
+
+        endpoint = "top_media" if media_type == "top" else "recent_media"
+        fields = ["id", "caption", "comments_count", "like_count", "media_type", "media_url", "permalink", "timestamp"]
+        params = {
+            "user_id": user_id,
+            "fields": ",".join(fields),
+        }
+
+        try:
+            data = await self._make_request(
+                "GET", f"{hashtag_id}/{endpoint}", params=params, use_cache=False
+            )
+            media_list = []
+            for item in data.get("data", []):
+                if "timestamp" in item:
+                    item["timestamp"] = datetime.fromisoformat(
+                        item["timestamp"].replace("Z", "+00:00")
+                    )
+                media_list.append(HashtagMedia(**item))
+            return media_list
+        except Exception as e:
+            logger.error("Failed to get hashtag media", error=str(e), hashtag_id=hashtag_id)
+            raise InstagramAPIError(f"Failed to get hashtag media: {str(e)}")
 
     def get_rate_limit_info(self) -> RateLimitInfo:
         """Get current rate limit information."""

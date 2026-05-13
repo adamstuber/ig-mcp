@@ -15,11 +15,13 @@ class MediaType(str, Enum):
     IMAGE = "IMAGE"
     VIDEO = "VIDEO"
     CAROUSEL_ALBUM = "CAROUSEL_ALBUM"
+    STORY = "STORY"
 
 
 class InsightMetric(str, Enum):
     """Available insight metrics."""
 
+    # Post/Reel metrics
     IMPRESSIONS = "impressions"
     REACH = "reach"
     LIKES = "likes"
@@ -27,8 +29,18 @@ class InsightMetric(str, Enum):
     SHARES = "shares"
     SAVED = "saved"
     VIDEO_VIEWS = "video_views"
+    VIEWS = "views"
     PROFILE_VISITS = "profile_visits"
     WEBSITE_CLICKS = "website_clicks"
+    # Reel-specific metrics (v22.0+)
+    REELS_AVG_WATCH_TIME = "ig_reels_avg_watch_time"
+    REELS_VIDEO_VIEW_TOTAL_TIME = "ig_reels_video_view_total_time"
+    # Story-specific metrics
+    REPLIES = "replies"
+    NAVIGATION = "navigation"
+    FOLLOWS = "follows"
+    PROFILE_ACTIVITY = "profile_activity"
+    TOTAL_INTERACTIONS = "total_interactions"
 
 
 class InsightPeriod(str, Enum):
@@ -305,3 +317,56 @@ class SendDMResponse(BaseModel):
     message_id: str
     recipient_id: str
     success: bool = True
+
+
+class InstagramComment(BaseModel):
+    """Instagram comment on a media post."""
+
+    id: str
+    text: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    username: Optional[str] = None
+    like_count: Optional[int] = None
+    hidden: Optional[bool] = None
+    replies: Optional[List[Dict[str, Any]]] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return v
+
+    @field_validator("replies", mode="before")
+    @classmethod
+    def unwrap_replies(cls, v):
+        if isinstance(v, dict):
+            return v.get("data", [])
+        return v
+
+
+class HashtagSearchResult(BaseModel):
+    """Result from hashtag search."""
+
+    id: str
+    name: Optional[str] = None
+
+
+class HashtagMedia(BaseModel):
+    """Media returned from hashtag search."""
+
+    id: str
+    caption: Optional[str] = None
+    comments_count: Optional[int] = None
+    like_count: Optional[int] = None
+    media_type: Optional[str] = None
+    media_url: Optional[str] = None
+    permalink: Optional[str] = None
+    timestamp: Optional[datetime] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return v

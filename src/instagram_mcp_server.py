@@ -22,8 +22,11 @@ from mcp.types import Prompt, Resource, TextContent, Tool
 from .config import get_settings
 from .instagram_client import InstagramAPIError, InstagramClient
 from .models.instagram_models import (
+    HashtagMedia,
+    HashtagSearchResult,
     InsightMetric,
     InsightPeriod,
+    InstagramComment,
     MCPToolResult,
     PublishMediaRequest,
 )
@@ -118,18 +121,23 @@ class InstagramMCPServer:
                                 "items": {
                                     "type": "string",
                                     "enum": [
+                                        "impressions",
                                         "reach",
                                         "likes",
                                         "comments",
                                         "shares",
                                         "saved",
                                         "video_views",
+                                        "views",
+                                        "ig_reels_avg_watch_time",
+                                        "ig_reels_video_view_total_time",
                                     ],
                                 },
                                 "description": (
                                     "Specific metrics to retrieve (optional, "
                                     "gets all available if not specified). "
-                                    "Note: video_views only works for video posts"
+                                    "Note: video_views for regular video posts; "
+                                    "views/ig_reels_avg_watch_time/ig_reels_video_view_total_time for Reels only (v22.0+)"
                                 ),
                             },
                         },
@@ -303,6 +311,199 @@ class InstagramMCPServer:
                             },
                         },
                         "required": ["recipient_id", "message"],
+                    },
+                ),
+                Tool(
+                    name="delete_media",
+                    description="Delete an Instagram post, story, or reel",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "media_id": {
+                                "type": "string",
+                                "description": "Instagram media ID to delete",
+                            }
+                        },
+                        "required": ["media_id"],
+                    },
+                ),
+                Tool(
+                    name="get_comments",
+                    description="Get comments on an Instagram post",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "media_id": {
+                                "type": "string",
+                                "description": "Instagram media ID",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "description": "Number of comments to retrieve (max 50)",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 50,
+                            },
+                        },
+                        "required": ["media_id"],
+                    },
+                ),
+                Tool(
+                    name="reply_to_comment",
+                    description="Reply to an existing comment on an Instagram post",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Comment ID to reply to",
+                            },
+                            "message": {
+                                "type": "string",
+                                "description": "Reply text",
+                            },
+                        },
+                        "required": ["comment_id", "message"],
+                    },
+                ),
+                Tool(
+                    name="delete_comment",
+                    description="Delete a comment on an Instagram post",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Comment ID to delete",
+                            }
+                        },
+                        "required": ["comment_id"],
+                    },
+                ),
+                Tool(
+                    name="hide_comment",
+                    description="Hide or unhide a comment on an Instagram post",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Comment ID to hide or unhide",
+                            },
+                            "hide": {
+                                "type": "boolean",
+                                "description": "true to hide, false to unhide",
+                            },
+                        },
+                        "required": ["comment_id", "hide"],
+                    },
+                ),
+                Tool(
+                    name="get_mentions",
+                    description=(
+                        "Get posts where this account has been @mentioned in captions by other users. "
+                        "Note: story mentions are not supported by the Instagram API."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "account_id": {
+                                "type": "string",
+                                "description": "Instagram business account ID (optional)",
+                            }
+                        },
+                    },
+                ),
+                Tool(
+                    name="get_stories",
+                    description=(
+                        "Get active stories for the account. "
+                        "Stories are only available for 24 hours after posting."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "account_id": {
+                                "type": "string",
+                                "description": "Instagram business account ID (optional)",
+                            }
+                        },
+                    },
+                ),
+                Tool(
+                    name="get_story_insights",
+                    description=(
+                        "Get insights for a specific story. "
+                        "Only available while the story is live (up to 24 hours). "
+                        "Metrics under 5 will return an error from the API."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "story_id": {
+                                "type": "string",
+                                "description": "Story media ID",
+                            },
+                            "metrics": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "enum": [
+                                        "reach",
+                                        "impressions",
+                                        "replies",
+                                        "navigation",
+                                        "follows",
+                                        "profile_activity",
+                                        "shares",
+                                        "total_interactions",
+                                    ],
+                                },
+                                "description": "Metrics to retrieve (optional, gets all available if not specified)",
+                            },
+                        },
+                        "required": ["story_id"],
+                    },
+                ),
+                Tool(
+                    name="search_hashtag",
+                    description=(
+                        "Search for a hashtag and return its ID, which is required for get_hashtag_media. "
+                        "Limited to 30 unique hashtags per 7 days."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "hashtag": {
+                                "type": "string",
+                                "description": "Hashtag to search for (with or without #)",
+                            }
+                        },
+                        "required": ["hashtag"],
+                    },
+                ),
+                Tool(
+                    name="get_hashtag_media",
+                    description=(
+                        "Get top or recent public posts for a hashtag. "
+                        "Requires a hashtag ID from search_hashtag first. "
+                        "Returns up to 50 results."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "hashtag_id": {
+                                "type": "string",
+                                "description": "Hashtag ID from search_hashtag",
+                            },
+                            "media_type": {
+                                "type": "string",
+                                "enum": ["top", "recent"],
+                                "description": "top for highest engagement posts, recent for newest posts",
+                                "default": "top",
+                            },
+                        },
+                        "required": ["hashtag_id"],
                     },
                 ),
             ]
@@ -491,6 +692,172 @@ class InstagramMCPServer:
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
                             "note": "24-hour response window applies. Requires Advanced Access."
+                        },
+                    )
+
+                elif name == "delete_media":
+                    media_id = arguments["media_id"]
+                    success = await instagram_client.delete_media(media_id)
+
+                    result = MCPToolResult(
+                        success=success,
+                        data={"media_id": media_id, "deleted": success},
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_comments":
+                    media_id = arguments["media_id"]
+                    limit = arguments.get("limit", 50)
+
+                    comments = await instagram_client.get_comments(media_id, limit)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "media_id": media_id,
+                            "comments": [c.model_dump(mode="json") for c in comments],
+                            "count": len(comments),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "reply_to_comment":
+                    comment_id = arguments["comment_id"]
+                    message = arguments["message"]
+
+                    data = await instagram_client.reply_to_comment(comment_id, message)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={"comment_id": comment_id, "reply": data},
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "delete_comment":
+                    comment_id = arguments["comment_id"]
+                    success = await instagram_client.delete_comment(comment_id)
+
+                    result = MCPToolResult(
+                        success=success,
+                        data={"comment_id": comment_id, "deleted": success},
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "hide_comment":
+                    comment_id = arguments["comment_id"]
+                    hide = arguments["hide"]
+                    success = await instagram_client.hide_comment(comment_id, hide)
+
+                    result = MCPToolResult(
+                        success=success,
+                        data={
+                            "comment_id": comment_id,
+                            "hidden": hide,
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_mentions":
+                    account_id = arguments.get("account_id")
+                    mentions = await instagram_client.get_mentions(account_id)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "mentions": [m.model_dump(mode="json") for m in mentions],
+                            "count": len(mentions),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                            "note": "Story mentions are not supported by the Instagram API",
+                        },
+                    )
+
+                elif name == "get_stories":
+                    account_id = arguments.get("account_id")
+                    stories = await instagram_client.get_stories(account_id)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "stories": [s.model_dump(mode="json") for s in stories],
+                            "count": len(stories),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                            "note": "Stories are only available for 24 hours after posting",
+                        },
+                    )
+
+                elif name == "get_story_insights":
+                    story_id = arguments["story_id"]
+                    metrics = arguments.get("metrics")
+
+                    if metrics:
+                        metrics = [InsightMetric(m) for m in metrics]
+
+                    insights = await instagram_client.get_story_insights(story_id, metrics)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "story_id": story_id,
+                            "insights": [i.model_dump(mode="json") for i in insights],
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "search_hashtag":
+                    hashtag = arguments["hashtag"]
+                    hashtag_result = await instagram_client.search_hashtag(hashtag)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data=hashtag_result.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                            "note": "Use the returned id with get_hashtag_media. Limited to 30 unique hashtags per 7 days.",
+                        },
+                    )
+
+                elif name == "get_hashtag_media":
+                    hashtag_id = arguments["hashtag_id"]
+                    media_type = arguments.get("media_type", "top")
+
+                    media = await instagram_client.get_hashtag_media(hashtag_id, media_type=media_type)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "hashtag_id": hashtag_id,
+                            "media_type": media_type,
+                            "media": [m.model_dump(mode="json") for m in media],
+                            "count": len(media),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
                         },
                     )
 
